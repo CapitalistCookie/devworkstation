@@ -45,6 +45,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # speeds up Invoke-WebRequest
 
+# Bypass execution policy in THIS process so we can invoke the downloaded
+# .ps1 file. Process scope only - does not persist beyond this session.
+try {
+    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+} catch {
+    Write-Host "[bootstrap] WARN: could not set process exec policy: $_" -ForegroundColor Yellow
+}
+
 # Allow override via DEV_ARGS env var (works under iex without param binding)
 if ($env:DEV_ARGS) {
     $MainArgs = $env:DEV_ARGS.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
