@@ -42,6 +42,11 @@
     Hyper-V VMs, Windows Sandbox, Credential Guard, and Memory Integrity.
     Pair with -EnableKernelDevMode. Requires reboot.
 
+.PARAMETER AllowClaudeAccess
+    Add Claude's SSH public key to administrators_authorized_keys so the
+    assistant can ssh in over the tailnet for remote dev help. Requires
+    OpenSSH server to be installed (i.e. do NOT also pass -SkipSSHServer).
+
 .PARAMETER Verify
     Re-apply key settings non-interactively. Used by the scheduled task.
 
@@ -71,6 +76,7 @@ param(
     [switch]$SkipScheduledTask,
     [switch]$EnableKernelDevMode,
     [switch]$DisableHypervisor,
+    [switch]$AllowClaudeAccess,
     [switch]$Verify
 )
 
@@ -271,6 +277,33 @@ if (-not $SkipSSHServer) {
         }
     } catch {
         Write-Log "OpenSSH server setup failed (not fatal): $($_.Exception.Message)" 'WARN'
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Claude SSH access (opt-in via -AllowClaudeAccess)
+# ---------------------------------------------------------------------------
+if ($AllowClaudeAccess -and -not $SkipSSHServer) {
+    Write-Log '--- Authorizing Claude SSH key ---'
+    try {
+        $sshDir   = 'C:\ProgramData\ssh'
+        $keyFile  = Join-Path $sshDir 'administrators_authorized_keys'
+        $claudeKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA5aJrAz4s48WOuXoflhKjT1vGxY3wlPiBDpNA85sSQO user@googleclidev'
+        if (-not (Test-Path $sshDir)) {
+            New-Item -ItemType Directory -Path $sshDir -Force | Out-Null
+        }
+        $existing = if (Test-Path $keyFile) { Get-Content $keyFile -Raw -ErrorAction SilentlyContinue } else { '' }
+        if ($existing -notmatch [Regex]::Escape($claudeKey)) {
+            Add-Content -Path $keyFile -Value $claudeKey -ErrorAction Stop
+            Write-Log "Added Claude key to $keyFile" 'OK'
+        } else {
+            Write-Log 'Claude key already present'
+        }
+        # Windows OpenSSH refuses keys if file ACL is too permissive.
+        icacls $keyFile /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' 2>&1 | Out-Null
+        Write-Log 'ACL locked to Administrators + SYSTEM' 'OK'
+    } catch {
+        Write-Log "Claude SSH authorization failed: $($_.Exception.Message)" 'WARN'
     }
 }
 
