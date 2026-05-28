@@ -156,8 +156,16 @@ Set-RegistryValue -Path $devKey -Name 'AllowAllTrustedApps'               -Value
 # PowerShell execution policy (machine-wide RemoteSigned)
 # ---------------------------------------------------------------------------
 Write-Log '--- PowerShell Execution Policy ---'
-Set-ExecutionPolicy -Scope LocalMachine -ExecutionPolicy RemoteSigned -Force
-Write-Log "ExecutionPolicy LocalMachine = $(Get-ExecutionPolicy -Scope LocalMachine)" 'OK'
+try {
+    Set-ExecutionPolicy -Scope LocalMachine -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop
+    Write-Log "ExecutionPolicy LocalMachine = $(Get-ExecutionPolicy -Scope LocalMachine)" 'OK'
+} catch {
+    # A higher-scope policy (MachinePolicy/UserPolicy via GPO, or Process scope
+    # from the bootstrap) overrides LocalMachine. Not fatal - keep running under
+    # whatever the effective policy is.
+    Write-Log "LocalMachine policy override (not fatal): $($_.Exception.Message)" 'WARN'
+    Write-Log "Effective policy: $(Get-ExecutionPolicy)" 'WARN'
+}
 
 # ---------------------------------------------------------------------------
 # Long paths
@@ -238,21 +246,30 @@ if (-not $SkipFeatures) {
 # ---------------------------------------------------------------------------
 if (-not $SkipSSHServer) {
     Write-Log '--- OpenSSH server ---'
-    $sshServer = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' -ErrorAction SilentlyContinue
-    if ($sshServer -and $sshServer.State -ne 'Installed') {
-        Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
-        Write-Log 'OpenSSH server installed' 'OK'
+    try {
+        $sshServer = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' -ErrorAction SilentlyContinue
+        if ($sshServer -and $sshServer.State -ne 'Installed') {
+            Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' -ErrorAction Stop | Out-Null
+            Write-Log 'OpenSSH server installed' 'OK'
+        }
+        if (Get-Service -Name sshd -ErrorAction SilentlyContinue) {
+            Set-Service -Name sshd -StartupType Automatic -ErrorAction Stop
+            if ((Get-Service sshd).Status -ne 'Running') {
+                Start-Service -Name sshd -ErrorAction Stop
+            }
+            if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
+                New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' `
+                    -DisplayName 'OpenSSH Server (sshd)' `
+                    -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
+                Write-Log 'Firewall rule added for sshd (TCP/22)' 'OK'
+            }
+            Write-Log "sshd status: $((Get-Service sshd).Status)" 'OK'
+        } else {
+            Write-Log 'sshd service not present - skipping configuration' 'WARN'
+        }
+    } catch {
+        Write-Log "OpenSSH server setup failed (not fatal): $($_.Exception.Message)" 'WARN'
     }
-    Set-Service -Name sshd -StartupType Automatic
-    if ((Get-Service sshd).Status -ne 'Running') { Start-Service -Name sshd }
-
-    if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' `
-            -DisplayName 'OpenSSH Server (sshd)' `
-            -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
-        Write-Log 'Firewall rule added for sshd (TCP/22)' 'OK'
-    }
-    Write-Log "sshd status: $((Get-Service sshd).Status)" 'OK'
 }
 
 # ---------------------------------------------------------------------------
