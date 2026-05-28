@@ -74,7 +74,9 @@ param(
     [switch]$Verify
 )
 
-$ErrorActionPreference = 'Stop'
+# Best-effort provisioning: log warnings, keep going. Critical operations use
+# explicit -ErrorAction Stop inside try/catch blocks below.
+$ErrorActionPreference = 'Continue'
 
 # ---------------------------------------------------------------------------
 # Self-elevate if not running as Administrator
@@ -191,7 +193,7 @@ if (-not $SkipFeatures) {
 
     # Firmware virtualization sanity check (VT-x / AMD-V)
     try {
-        $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+        $cpu = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
         if (-not $cpu.VirtualizationFirmwareEnabled) {
             Write-Log 'WARNING: CPU virtualization (VT-x / AMD-V / SVM) is NOT enabled in BIOS.' 'WARN'
             Write-Log '         Hyper-V / WSL2 / Docker / VMware will not work until you' 'WARN'
